@@ -29,11 +29,18 @@ data class InvalidNudge(
 
 class GameController(
     private val scope: CoroutineScope,
-    private val onSwapCommitHaptic: () -> Unit,
-    private val onMatchClearHaptic: () -> Unit,
+    private val onTileSelect: () -> Unit = {},
+    private val onSwapCommit: () -> Unit = {},
+    private val onInvalidNudgeApex: () -> Unit = {},
+    private val onMatchClear: (
+        colorGroups: List<ColorMatchGroup>,
+        cascadeStep: Int,
+        avgColNormalized: Float,
+    ) -> Unit = { _, _, _ -> },
     private val engine: BoardEngine = BoardEngine(),
 ) {
-    val gridSize: Int get() = engine.size
+    val gridRows: Int get() = engine.rows
+    val gridCols: Int get() = engine.cols
 
     private var board: List<List<Tile>> = engine.createPlayableBoard()
 
@@ -59,13 +66,19 @@ class GameController(
         if (isBusy || !engine.isInBounds(pos)) return
         val current = selectedPos
         when {
-            current == null -> selectedPos = pos
+            current == null -> {
+                selectedPos = pos
+                onTileSelect()
+            }
             current == pos -> selectedPos = null
             current.isAdjacentTo(pos) -> {
                 selectedPos = null
                 attemptSwap(current, pos)
             }
-            else -> selectedPos = pos
+            else -> {
+                selectedPos = pos
+                onTileSelect()
+            }
         }
     }
 
@@ -102,6 +115,7 @@ class GameController(
                     targetValue = INVALID_NUDGE_DISTANCE,
                     animationSpec = tween(INVALID_NUDGE_HALF_MS, easing = FastOutSlowInEasing),
                 )
+                onInvalidNudgeApex()
                 nudgeProgress.animateTo(
                     targetValue = 0f,
                     animationSpec = tween(INVALID_NUDGE_HALF_MS, easing = FastOutSlowInEasing),
@@ -115,7 +129,7 @@ class GameController(
 
     private fun runValidSwapAndCascade(a: GridPos, b: GridPos) {
         isBusy = true
-        onSwapCommitHaptic()
+        onSwapCommit()
         scope.launch {
             try {
                 moveDurationMs = SWAP_DURATION_MS
@@ -123,11 +137,18 @@ class GameController(
                 visualTiles = toVisualTiles(board)
                 delay(SWAP_DURATION_MS.toLong())
 
+                var cascadeStep = 0
                 while (true) {
                     val matches = engine.findMatches(board)
                     if (matches.isEmpty()) break
+                    cascadeStep++
 
-                    onMatchClearHaptic()
+                    val clear = engine.describeClear(board, matches, cascadeStep)
+                    onMatchClear(
+                        clear.colorGroups,
+                        clear.cascadeStep,
+                        clear.avgColNormalized,
+                    )
                     visualTiles = toVisualTiles(board, clearing = matches)
                     delay(CLEAR_DURATION_MS.toLong())
 
@@ -161,7 +182,7 @@ class GameController(
         grid: List<List<Tile>>,
         clearing: Set<GridPos> = emptySet(),
         spawnedStartRows: Map<Long, Int> = emptyMap(),
-    ): List<VisualTile> = buildList(grid.size * grid.size) {
+    ): List<VisualTile> = buildList(engine.rows * engine.cols) {
         for (row in grid.indices) {
             for (col in grid[row].indices) {
                 val tile = grid[row][col]
