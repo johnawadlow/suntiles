@@ -36,3 +36,19 @@
 ### Iteration 2.1 Live Verification — 2026-12-13 (Galaxy S26)
 - **Chords landed:** Diatonic F-Major chord-per-color + 3/4/5-note Rhodes rolls into the 440ms tape delay felt great on the phone.
 - **Sky gradient saturation fix:** First gradient pass (`#C8DFEB` → `#E7ECE9` → `#F2EAE0`) washed out to off-white on OLED; deepened to `#76B4D4` → `#C9DCE0` → `#E4CEB1` and re-verified live on S26 (*"It's really nice"*). Ready for extended evening playtest.
+
+
+---
+
+## Iteration 3 & 3.1 Playtest — 2026-12-19 (Galaxy S26, live on phone)
+
+**Overall read:** *"It's really pretty."* The **2×2 Sunburst** slow radial color-clear, **Mid-Century ceramic tile dimension** (travertine/basalt tray + mortar wells + ceramic footing), **Palm Springs After Dark** (Moonlit Limestone + Antique Bronze Night Sunburst, `System` default), and **live-preview Options sheet** (tile palettes, skies, pop pace, separate Music/SFX toggles) all landed strongly.
+
+### Iteration 3 → 3.1 Quick Polish Loop
+- **3.0 feedback:** Pure-Kotlin drums/bass sounded tinny and busy on the S26 speakers (`5.4 kHz` 16th-note shaker + `3.2/3.8 kHz` noise snare/ghosts), and regular 3/4/5 matches vanished all at once rather than one tile at a time like the Sunburst.
+- **3.1 polish:** Added `1.9 kHz` warm low-pass roll-off across the Music Bus, moved to sparser darker brush/felt drums + fuller 2nd-harmonic bass + softer Rhodes ceiling, and staggered regular 3/4/5 matches tile-by-tile synced to the Rhodes chord roll (`55 / 85 / 120 ms`).
+
+### Director Feedback after 3.1 (`@john`) — Queued for Iteration 4
+- **Regular vs. Sunburst pop pacing contrast:** 3.1 felt better, and regular 3/4/5 tile-by-tile pops should be **a bit faster** so there's a clear pacing contrast between regular clears and the slow, meditative Sunburst dissolve.
+- **Directional Row/Column ("left|right or up|down") Smash Special:** Curious to try a line-clear special (e.g. from 4-in-a-row or L/T) specifically for the **musical payoff** — because a row or column hits *multiple different colors*, sweeping across it could play a multi-color harmonic arpeggio!
+- **Backing rhythm & bass — hybrid real stems / Mozart MCP:** Procedural Kotlin drums and bass still feel flat musically. Next audio leap: explore **Mozart** (AI music tool with MCP) or pre-rendered lush warm stems (real brushed kit / upright bass loops) fed *through* Suntile's existing unsynced sine-wave LFO mixer — real musical warmth + modular evolving pockets.

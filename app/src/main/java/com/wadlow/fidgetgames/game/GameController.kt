@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.wadlow.fidgetgames.ui.PopPace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -14,10 +15,13 @@ import kotlinx.coroutines.launch
 data class VisualTile(
     val id: Long,
     val colorIndex: Int,
+    val kind: TileKind = TileKind.STANDARD,
     val row: Int,
     val col: Int,
     val initialRow: Float = row.toFloat(),
     val isClearing: Boolean = false,
+    val clearDelayMs: Int = 0,
+    val isJustForged: Boolean = false,
 )
 
 data class InvalidNudge(
@@ -29,14 +33,18 @@ data class InvalidNudge(
 
 class GameController(
     private val scope: CoroutineScope,
+    private val popPaceProvider: () -> PopPace = { PopPace.RELAXED },
     private val onTileSelect: () -> Unit = {},
     private val onSwapCommit: () -> Unit = {},
     private val onInvalidNudgeApex: () -> Unit = {},
     private val onMatchClear: (
-        colorGroups: List<ColorMatchGroup>,
-        cascadeStep: Int,
-        avgColNormalized: Float,
-    ) -> Unit = { _, _, _ -> },
+        clear: MatchClearMetadata,
+        strumMs: Int,
+    ) -> Unit = { _, _ -> },
+    private val onSunburstActivate: (
+        activation: SunburstActivation,
+        rippleStepMs: Int,
+    ) -> Unit = { _, _ -> },
     private val engine: BoardEngine = BoardEngine(),
 ) {
     val gridRows: Int get() = engine.rows
@@ -53,7 +61,7 @@ class GameController(
     var isBusy by mutableStateOf(false)
         private set
 
-    var moveDurationMs by mutableIntStateOf(SWAP_DURATION_MS)
+    var moveDurationMs by mutableIntStateOf(popPaceProvider().swapMs)
         private set
 
     var invalidNudge by mutableStateOf<InvalidNudge?>(null)
@@ -132,31 +140,71 @@ class GameController(
         onSwapCommit()
         scope.launch {
             try {
-                moveDurationMs = SWAP_DURATION_MS
+                val initialPace = popPaceProvider()
+                val wasSunburstSwap = engine.isSunburstSwap(board, a, b)
+
+                moveDurationMs = initialPace.swapMs
                 board = engine.swap(board, a, b)
                 visualTiles = toVisualTiles(board)
-                delay(SWAP_DURATION_MS.toLong())
+                delay(initialPace.swapMs.toLong())
 
                 var cascadeStep = 0
-                while (true) {
-                    val matches = engine.findMatches(board)
-                    if (matches.isEmpty()) break
-                    cascadeStep++
+                var swappedPair: Pair<GridPos, GridPos>? = a to b
 
-                    val clear = engine.describeClear(board, matches, cascadeStep)
-                    onMatchClear(
-                        clear.colorGroups,
-                        clear.cascadeStep,
-                        clear.avgColNormalized,
+                if (wasSunburstSwap) {
+                    val pace = popPaceProvider()
+                    val activation = engine.resolveSunburstActivation(board, a, b)
+                    val clearDelays = buildRippleDelays(activation, pace)
+                    val maxDelayMs = clearDelays.values.maxOrNull() ?: 0
+
+                    onSunburstActivate(activation, pace.rippleStepMs)
+                    visualTiles = toVisualTiles(
+                        grid = board,
+                        clearing = activation.clearedPositions,
+                        clearDelays = clearDelays,
                     )
-                    visualTiles = toVisualTiles(board, clearing = matches)
-                    delay(CLEAR_DURATION_MS.toLong())
+                    delay((maxDelayMs + pace.clearTotalMs).toLong())
 
-                    moveDurationMs = DROP_DURATION_MS
-                    val refill = engine.collapseAndRefill(board, matches)
+                    moveDurationMs = pace.dropMs
+                    val refill = engine.collapseAndRefill(board, activation.clearedPositions)
                     board = refill.board
                     visualTiles = toVisualTiles(board, spawnedStartRows = refill.spawnedStartRows)
-                    delay(DROP_SETTLE_MS.toLong())
+                    delay(pace.dropSettleMs.toLong())
+
+                    cascadeStep = 1
+                    swappedPair = null
+                }
+
+                while (true) {
+                    val matchDetails = engine.findMatchDetails(board, swappedPair)
+                    if (matchDetails.matchedPositions.isEmpty()) break
+                    swappedPair = null
+                    cascadeStep++
+
+                    val pace = popPaceProvider()
+                    val clearMeta = engine.describeClear(board, matchDetails.matchedPositions, cascadeStep)
+
+                    if (matchDetails.sunburstSpawns.isNotEmpty()) {
+                        board = engine.applySunburstSpawns(board, matchDetails.sunburstSpawns)
+                    }
+
+                    val clearDelays = buildMatchClearDelays(matchDetails.clearPositions, pace)
+                    val maxClearDelayMs = clearDelays.values.maxOrNull() ?: 0
+
+                    onMatchClear(clearMeta, pace.strumMs)
+                    visualTiles = toVisualTiles(
+                        grid = board,
+                        clearing = matchDetails.clearPositions,
+                        clearDelays = clearDelays,
+                        forged = matchDetails.sunburstSpawns,
+                    )
+                    delay((maxClearDelayMs + pace.clearTotalMs).toLong())
+
+                    moveDurationMs = pace.dropMs
+                    val refill = engine.collapseAndRefill(board, matchDetails.clearPositions)
+                    board = refill.board
+                    visualTiles = toVisualTiles(board, spawnedStartRows = refill.spawnedStartRows)
+                    delay(pace.dropSettleMs.toLong())
                 }
 
                 if (!engine.hasValidMove(board)) {
@@ -178,22 +226,45 @@ class GameController(
         }
     }
 
+    private fun buildRippleDelays(
+        activation: SunburstActivation,
+        pace: PopPace,
+    ): Map<GridPos, Int> {
+        val delays = HashMap<GridPos, Int>(activation.clearedPositions.size)
+        for (pos in activation.clearedPositions) {
+            delays[pos] = 0
+        }
+        for (wave in activation.waves) {
+            for (rt in wave.tiles) {
+                val ringDelay = (rt.distance * pace.rippleStepMs).toInt().coerceAtMost(pace.maxRippleMs)
+                delays[rt.pos] = wave.waveDelayMsOffset + ringDelay
+            }
+        }
+        return delays
+    }
+
     private fun toVisualTiles(
         grid: List<List<Tile>>,
         clearing: Set<GridPos> = emptySet(),
+        clearDelays: Map<GridPos, Int> = emptyMap(),
+        forged: Set<GridPos> = emptySet(),
         spawnedStartRows: Map<Long, Int> = emptyMap(),
     ): List<VisualTile> = buildList(engine.rows * engine.cols) {
         for (row in grid.indices) {
             for (col in grid[row].indices) {
                 val tile = grid[row][col]
+                val pos = GridPos(row, col)
                 add(
                     VisualTile(
                         id = tile.id,
                         colorIndex = tile.colorIndex,
+                        kind = tile.kind,
                         row = row,
                         col = col,
                         initialRow = spawnedStartRows[tile.id]?.toFloat() ?: row.toFloat(),
-                        isClearing = GridPos(row, col) in clearing,
+                        isClearing = pos in clearing,
+                        clearDelayMs = clearDelays[pos] ?: 0,
+                        isJustForged = pos in forged,
                     )
                 )
             }
@@ -201,13 +272,50 @@ class GameController(
     }
 
     companion object {
-        const val SWAP_DURATION_MS = 170
-        const val CLEAR_DURATION_MS = 180
-        const val DROP_DURATION_MS = 200
-        private const val DROP_SETTLE_MS = 215
         private const val INVALID_NUDGE_HALF_MS = 140
         private const val INVALID_NUDGE_DISTANCE = 0.42f
         private const val DEADLOCK_PAUSE_MS = 350
         private const val DEADLOCK_FADE_MS = 220
+
+        internal fun buildMatchClearDelays(
+            clearPositions: Set<GridPos>,
+            pace: PopPace,
+        ): Map<GridPos, Int> {
+            if (clearPositions.isEmpty()) return emptyMap()
+            val delays = HashMap<GridPos, Int>(clearPositions.size)
+            val unvisited = clearPositions.toMutableSet()
+            val queue = ArrayDeque<GridPos>()
+
+            while (unvisited.isNotEmpty()) {
+                val seed = unvisited.first()
+                unvisited.remove(seed)
+                queue.add(seed)
+                val cluster = mutableListOf<GridPos>()
+
+                while (queue.isNotEmpty()) {
+                    val cur = queue.removeFirst()
+                    cluster.add(cur)
+                    val neighbors = arrayOf(
+                        GridPos(cur.row - 1, cur.col),
+                        GridPos(cur.row + 1, cur.col),
+                        GridPos(cur.row, cur.col - 1),
+                        GridPos(cur.row, cur.col + 1),
+                    )
+                    for (n in neighbors) {
+                        if (unvisited.remove(n)) {
+                            queue.add(n)
+                        }
+                    }
+                }
+
+                cluster.sortWith(compareBy<GridPos> { it.row }.thenBy { it.col })
+                for (index in cluster.indices) {
+                    val delayMs = (index * pace.matchTileStepMs).coerceAtMost(pace.maxMatchStaggerMs)
+                    delays[cluster[index]] = delayMs
+                }
+            }
+
+            return delays
+        }
     }
 }

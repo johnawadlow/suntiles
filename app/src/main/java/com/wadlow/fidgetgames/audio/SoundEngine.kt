@@ -17,9 +17,19 @@ class SoundEngine {
             val colorGroups: List<ColorMatchGroup>,
             val cascadeStep: Int,
             val avgColNormalized: Float,
+            val avgRow: Float,
+            val strumMs: Int,
         ) : Command
 
-        data class Mute(val muted: Boolean) : Command
+        data class ColorRipple(
+            val colorIndex: Int,
+            val tileColsNormalized: List<Float>,
+            val waveDelayMs: Int,
+            val stepMs: Int,
+        ) : Command
+
+        data class SetMusicEnabled(val enabled: Boolean) : Command
+        data class SetSfxEnabled(val enabled: Boolean) : Command
     }
 
     private val commands = ConcurrentLinkedQueue<Command>()
@@ -41,14 +51,31 @@ class SoundEngine {
         colorGroups: List<ColorMatchGroup>,
         cascadeStep: Int,
         avgColNormalized: Float,
+        avgRow: Float = 4f,
+        strumMs: Int = 34,
     ) {
         if (released) return
-        commands.add(Command.Clear(colorGroups, cascadeStep, avgColNormalized))
+        commands.add(Command.Clear(colorGroups, cascadeStep, avgColNormalized, avgRow, strumMs))
     }
 
-    fun setMuted(muted: Boolean) {
+    fun playColorRipple(
+        colorIndex: Int,
+        tileColsNormalized: List<Float>,
+        waveDelayMs: Int = 0,
+        stepMs: Int = 62,
+    ) {
         if (released) return
-        commands.add(Command.Mute(muted))
+        commands.add(Command.ColorRipple(colorIndex, tileColsNormalized, waveDelayMs, stepMs))
+    }
+
+    fun setMusicEnabled(enabled: Boolean) {
+        if (released) return
+        commands.add(Command.SetMusicEnabled(enabled))
+    }
+
+    fun setSfxEnabled(enabled: Boolean) {
+        if (released) return
+        commands.add(Command.SetSfxEnabled(enabled))
     }
 
     fun resume() {
@@ -67,7 +94,10 @@ class SoundEngine {
             paused = true
             val track = audioTrack
             if (track != null && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                runCatching { track.pause() }
+                runCatching {
+                    track.pause()
+                    track.flush()
+                }
             }
         }
     }
@@ -117,7 +147,10 @@ class SoundEngine {
                 stateLock.withLock {
                     while (paused && !released) {
                         if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                            runCatching { track.pause() }
+                            runCatching {
+                                track.pause()
+                                track.flush()
+                            }
                         }
                         resumeCondition.await()
                     }
@@ -156,11 +189,20 @@ class SoundEngine {
         while (true) {
             val cmd = commands.poll() ?: break
             when (cmd) {
-                is Command.Mute -> synthesizer.setMuted(cmd.muted)
+                is Command.SetMusicEnabled -> synthesizer.setMusicEnabled(cmd.enabled)
+                is Command.SetSfxEnabled -> synthesizer.setSfxEnabled(cmd.enabled)
                 is Command.Clear -> synthesizer.triggerMatchClear(
                     colorGroups = cmd.colorGroups,
                     cascadeStep = cmd.cascadeStep,
                     avgColNormalized = cmd.avgColNormalized,
+                    avgRow = cmd.avgRow,
+                    strumMs = cmd.strumMs,
+                )
+                is Command.ColorRipple -> synthesizer.triggerColorRipple(
+                    colorIndex = cmd.colorIndex,
+                    tileColsNormalized = cmd.tileColsNormalized,
+                    waveDelayMs = cmd.waveDelayMs,
+                    stepMs = cmd.stepMs,
                 )
             }
         }

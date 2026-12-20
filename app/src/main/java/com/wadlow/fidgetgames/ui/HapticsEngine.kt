@@ -14,6 +14,9 @@ class HapticsEngine(
     private val context: Context,
     private val view: View,
 ) {
+    @Volatile
+    var enabled: Boolean = true
+
     private val vibrator: Vibrator? = resolveVibrator(context)
     private val hasVibrator: Boolean = vibrator?.hasVibrator() == true
     private val hasAmplitudeControl: Boolean =
@@ -41,6 +44,7 @@ class HapticsEngine(
         }
 
     fun onTileTapSelect() {
+        if (!enabled) return
         when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supportsLowTick -> {
                 vibrateEffect(
@@ -64,6 +68,7 @@ class HapticsEngine(
     }
 
     fun onSwapCommit() {
+        if (!enabled) return
         when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && supportsTick -> {
                 vibrateEffect(
@@ -80,6 +85,7 @@ class HapticsEngine(
     }
 
     fun onInvalidNudge() {
+        if (!enabled) return
         when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supportsLowTick -> {
                 vibrateEffect(
@@ -103,10 +109,36 @@ class HapticsEngine(
     }
 
     fun onMatchClear(cascadeStep: Int) {
+        if (!enabled) return
         if (cascadeStep <= 1) {
             playSingleClear()
         } else {
             playCascadeClear(cascadeStep)
+        }
+    }
+
+    fun onSunburstActivate() {
+        if (!enabled) return
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supportsThud && supportsTick -> {
+                vibrateEffect(
+                    VibrationEffect.startComposition()
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.62f)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.48f, 70)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.42f, 55)
+                        .compose()
+                )
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasVibrator -> {
+                val timings = longArrayOf(0L, 22L, 70L, 18L, 55L, 12L)
+                val effect = if (hasAmplitudeControl) {
+                    VibrationEffect.createWaveform(timings, intArrayOf(0, 108, 0, 84, 0, 72), -1)
+                } else {
+                    VibrationEffect.createWaveform(timings, -1)
+                }
+                vibrateEffect(effect)
+            }
+            else -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
     }
 
